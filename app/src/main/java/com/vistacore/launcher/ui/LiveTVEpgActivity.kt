@@ -123,7 +123,7 @@ class LiveTVEpgActivity : BaseLiveTVActivity() {
                 if (ch.id == currentChannel?.id) goFullScreen(ch) else tuneToChannel(ch)
             }
         )
-        channelList.setAdapterPreservingFocus(epgAdapter)
+        channelList.showChannelList(epgAdapter)
 
         val q = channelSearch.text?.toString()?.trim().orEmpty()
         if (displayedChannels.isEmpty() && q.isNotEmpty()) {

@@ -142,7 +142,7 @@ class LiveTVGridActivity : BaseLiveTVActivity() {
                 if (ch.id == currentChannel?.id) goFullScreen(ch) else tuneToChannel(ch)
             }
         )
-        channelGrid.setAdapterPreservingFocus(gridAdapter)
+        channelGrid.showChannelList(gridAdapter)
 
         val q = channelSearch.text?.toString()?.trim().orEmpty()
         if (displayedChannels.isEmpty() && q.isNotEmpty()) {

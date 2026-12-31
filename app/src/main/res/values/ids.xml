@@ -3,4 +3,7 @@
     <!-- Tag key: stores a home tile's bind-time adapter position so D-pad
          containment can detect a true row edge mid-scroll. -->
     <item name="tile_position_tag" type="id" />
+    <!-- Tag key: the adapter position a poster row is waiting to focus once it has been
+         laid out. Lets a request overtaken by a later key press be dropped as stale. -->
+    <item name="pending_focus_position_tag" type="id" />
 </resources>

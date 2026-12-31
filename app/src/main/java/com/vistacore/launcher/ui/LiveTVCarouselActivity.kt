@@ -159,7 +159,7 @@ class LiveTVCarouselActivity : BaseLiveTVActivity() {
                 if (ch.id == currentChannel?.id) goFullScreen(ch) else tuneToChannel(ch)
             }
         )
-        rowsList.setAdapterPreservingFocus(rowsAdapter)
+        rowsList.showChannelList(rowsAdapter)
 
         val q = channelSearch.text?.toString()?.trim().orEmpty()
         if (displayedChannels.isEmpty() && q.isNotEmpty()) {

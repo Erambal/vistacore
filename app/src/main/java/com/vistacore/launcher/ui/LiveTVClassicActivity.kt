@@ -133,7 +133,7 @@ class LiveTVClassicActivity : BaseLiveTVActivity() {
                 if (ch.id == currentChannel?.id) goFullScreen(ch) else tuneToChannel(ch)
             }
         )
-        binding.channelList.setAdapterPreservingFocus(channelAdapter)
+        binding.channelList.showChannelList(channelAdapter)
 
         val searchQuery = binding.channelSearch.text?.toString()?.trim() ?: ""
         if (displayedChannels.isEmpty() && searchQuery.isNotEmpty()) {

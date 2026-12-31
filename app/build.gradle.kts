@@ -25,8 +25,12 @@ android {
         applicationId = "com.vistacore.launcher"
         minSdk = 21
         targetSdk = 34
-        versionCode = 75
-        versionName = "1.9.1"
+        versionCode = 76
+        versionName = "1.9.2"
+
+        // Instrumented (on-device) tests under src/androidTest. Run on an emulator or
+        // box with: gradlew :app:connectedModernDebugAndroidTest
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // TMDB proxy base — same Worker that serves the web app. The Worker's
         // `/api/tmdb` endpoint attaches TMDB_KEY server-side so the APK ships
@@ -139,4 +143,9 @@ dependencies {
 
     // Unit tests (JVM only — not packaged into the APK)
     testImplementation("junit:junit:4.13.2")
+
+    // Instrumented tests (need a device or emulator — not packaged into the APK)
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation("androidx.test:core:1.5.0")
 }

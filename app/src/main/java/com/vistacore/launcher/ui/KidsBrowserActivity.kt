@@ -151,25 +151,23 @@ class KidsBrowserActivity : BaseActivity() {
             return false
         }
         val rv = innerRv
-        val adapter = rv.adapter as? KidsPosterAdapter ?: return false
-        val posterView = rv.findContainingItemView(focused) ?: return false
+        // From here on focus is on a poster, so the press is always consumed: handing
+        // it back to the framework on a momentary miss is how the highlight used to
+        // leave the row (see RecyclerView.stepFocus in FocusPreserve.kt).
+        val posterView = rv.findContainingItemView(focused) ?: return true
         val pos = rv.getChildAdapterPosition(posterView)
-        if (pos == RecyclerView.NO_POSITION) return false
+        if (pos == RecyclerView.NO_POSITION) return true
 
-        val target = if (right) pos + 1 else pos - 1
-        if (target < 0) {
+        if (!right && pos == 0) {
             // LEFT at the first poster: return to the active sidebar tab
             // instead of consuming the press (which stranded the user in the
             // content area with no D-pad way back to the age-band sidebar).
             activeSidebarTab().requestFocus()
             return true
         }
-        if (target >= adapter.itemCount) return true
 
-        rv.smoothScrollToPosition(target)
-        fun tryFocus(): Boolean =
-            rv.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus() == true
-        rv.post { if (!tryFocus()) rv.postDelayed({ tryFocus() }, 140) }
+        // Stays put at the last poster instead of escaping to a sibling row.
+        rv.stepFocus(from = pos, forward = right)
         return true
     }
 
@@ -207,11 +205,16 @@ class KidsBrowserActivity : BaseActivity() {
         val list = contentList
         val rowView = list.findContainingItemView(focused) ?: return false
         val currentRow = list.getChildAdapterPosition(rowView)
-        if (currentRow == RecyclerView.NO_POSITION) return false
+        // On a row but its position is momentarily unknown: drop the press rather than
+        // let default focus search pick a landing spot somewhere else in the window.
+        if (currentRow == RecyclerView.NO_POSITION) return true
 
         val adapter = list.adapter ?: return false
         val targetRow = if (down) currentRow + 1 else currentRow - 1
-        if (targetRow < 0 || targetRow >= adapter.itemCount) return false
+        // UP from the top row is how the search box is reached — leave it to the framework.
+        if (targetRow < 0) return false
+        // DOWN on the last row: nothing below, so stay.
+        if (targetRow >= adapter.itemCount) return true
 
         val horizPos = rowView.findViewById<RecyclerView>(R.id.row_recycler)?.let { innerRv ->
             innerRv.findContainingItemView(focused)
@@ -219,39 +222,31 @@ class KidsBrowserActivity : BaseActivity() {
                 ?.coerceAtLeast(0)
         } ?: 0
 
-        fun tryFocus(): Boolean {
-            val vh = list.findViewHolderForAdapterPosition(targetRow) ?: return false
-            val innerRv = vh.itemView.findViewById<RecyclerView>(R.id.row_recycler) ?: return false
-            val innerCount = innerRv.adapter?.itemCount ?: 0
-            if (innerCount == 0) return false
-            val target = horizPos.coerceIn(0, innerCount - 1)
-            val itemView = innerRv.findViewHolderForAdapterPosition(target)?.itemView
-                ?: innerRv.findViewHolderForAdapterPosition(0)?.itemView
-            return itemView?.requestFocus() == true
-        }
-        list.post {
-            // Fast path: adjacent rows are usually already laid out.
-            if (tryFocus()) return@post
-            // Target row recycled off-screen (paging back UP after going far
-            // DOWN). Grab focus the moment its ViewHolder attaches rather than
-            // betting on a fixed delay, which left focus stuck on the boundary
-            // row since the key event is already consumed.
-            list.smoothScrollToPosition(targetRow)
-            list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                    if (tryFocus()) rv.removeOnScrollListener(this)
+        // Adjacent rows are usually already laid out and focus immediately. A row that
+        // was recycled off-screen is jumped to with a layout pass, not a scroll animation —
+        // see RecyclerView.focusRowWhenLaidOut.
+        val request = ++rowFocusRequest
+        list.focusRowWhenLaidOut(
+            rowPosition = targetRow,
+            stillWanted = { request == rowFocusRequest },
+            tryFocus = {
+                val vh = list.findViewHolderForAdapterPosition(targetRow)
+                val innerRv = vh?.itemView?.findViewById<RecyclerView>(R.id.row_recycler)
+                val innerCount = innerRv?.adapter?.itemCount ?: 0
+                if (innerRv == null || innerCount == 0) false
+                else {
+                    val target = horizPos.coerceIn(0, innerCount - 1)
+                    val itemView = innerRv.findViewHolderForAdapterPosition(target)?.itemView
+                        ?: innerRv.findViewHolderForAdapterPosition(0)?.itemView
+                    itemView?.requestFocus() == true
                 }
-
-                override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
-                    if (newState == RecyclerView.SCROLL_STATE_IDLE) {
-                        if (!tryFocus()) rv.postDelayed({ tryFocus() }, 100)
-                        rv.removeOnScrollListener(this)
-                    }
-                }
-            })
-        }
+            }
+        )
         return true
     }
+
+    /** Bumped on every row move so an overtaken request can tell it is stale. */
+    private var rowFocusRequest = 0
 
     private fun loadContent() {
         // Try the preloaded ContentCache first for instant display.
@@ -778,6 +773,9 @@ class KidsNetflixAdapter(
             val posterAdapter = KidsPosterAdapter(row.items, activity, row.hero, row.tintHex)
             recycler.adapter = posterAdapter
             recycler.clearOnScrollListeners()
+            // Reused for a different row now — drop any focus request still pending
+            // against the previous row's contents.
+            recycler.setTag(R.id.pending_focus_position_tag, null)
         }
     }
 }

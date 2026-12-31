@@ -124,7 +124,7 @@ class LiveTVSplitHeroActivity : BaseLiveTVActivity() {
                 if (ch.id == currentChannel?.id) goFullScreen(ch) else tuneToChannel(ch)
             }
         )
-        channelRibbon.setAdapterPreservingFocus(ribbonAdapter)
+        channelRibbon.showChannelList(ribbonAdapter)
 
         val q = channelSearch.text?.toString()?.trim().orEmpty()
         if (displayedChannels.isEmpty() && q.isNotEmpty()) {

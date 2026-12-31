@@ -246,7 +246,7 @@ class HomeTvTurnsOnActivity : BaseLiveTVActivity() {
             onChannelMenu = { ch -> showChannelContextMenu(ch) },
             onClick = { ch -> if (ch.id == currentChannel?.id) goFullScreen(ch) else tuneToChannel(ch) }
         )
-        ribbon.setAdapterPreservingFocus(ribbonAdapter)
+        ribbon.showChannelList(ribbonAdapter)
         if (displayedChannels.isEmpty()) {
             noResults.visibility = View.VISIBLE
             ribbon.visibility = View.GONE

@@ -399,7 +399,43 @@ abstract class BaseLiveTVActivity : BaseActivity() {
     protected var searchEscapedCategory: Boolean = false
         private set
 
+    /**
+     * Set when the user changes WHAT the list shows — a different category or different
+     * search text — and consumed by [showChannelList]. A different list has to open at
+     * its first channel; only a refresh of the same list should keep its place.
+     */
+    private var listContentReplaced = false
+    private var lastFilterQuery = ""
+
+    /**
+     * Put [next] on a channel list. Variants call this instead of assigning the adapter.
+     *
+     * A refresh of the list the user is already looking at (a favourite toggled, the
+     * guide arriving, a channel tuned) keeps scroll position and focus, via
+     * [setAdapterPreservingFocus]. A different list — another category, a new search —
+     * starts from the top. Carrying the old scroll offset across used to open a newly
+     * chosen category part-way along: browse to channel 28 in All, pick a 40-channel
+     * category, and it opened on its 28th channel with the first 27 off to the left.
+     */
+    protected fun androidx.recyclerview.widget.RecyclerView.showChannelList(
+        next: androidx.recyclerview.widget.RecyclerView.Adapter<*>?
+    ) {
+        if (!listContentReplaced) {
+            setAdapterPreservingFocus(next)
+            return
+        }
+        listContentReplaced = false
+        val hadFocus = hasFocus()
+        adapter = next
+        scrollToPosition(0)
+        if (hadFocus) requestFocusAtPosition(0)
+    }
+
     protected fun filterChannels(query: String) {
+        if (query != lastFilterQuery) {
+            lastFilterQuery = query
+            listContentReplaced = true
+        }
         if (query.isBlank()) {
             searchEscapedCategory = false
             displayedChannels = categoryChannels
@@ -424,6 +460,7 @@ abstract class BaseLiveTVActivity : BaseActivity() {
     }
 
     protected fun selectCategory(name: String) {
+        if (name != selectedCategory) listContentReplaced = true
         selectedCategory = name
         categoryChannels = channelsForCategory(name)
         // Re-apply any active search query so changing category while the user
@@ -517,6 +554,7 @@ abstract class BaseLiveTVActivity : BaseActivity() {
         val cats = buildCategories()
         when {
             selectedCategory !in cats -> {
+                listContentReplaced = true
                 selectedCategory = CATEGORY_ALL
                 categoryChannels = allChannels
                 filterChannels(currentSearchQuery())

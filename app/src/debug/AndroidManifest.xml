@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only. A blank host activity for the instrumented UI tests in
+     src/androidTest — they need a real window to put a RecyclerView in, and an
+     activity declared in the test APK's own manifest cannot be driven by the test
+     runner. Never merged into a release build. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="androidx.activity.ComponentActivity"
+            android:exported="false" />
+    </application>
+</manifest>

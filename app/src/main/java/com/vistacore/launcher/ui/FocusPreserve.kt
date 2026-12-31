@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.vistacore.launcher.R
 
 /**
  * D-pad-safe adapter swapping.
@@ -41,6 +42,117 @@ object FocusPreserve {
         if (position < 0 || position >= itemCount) return false
         val target = if (movingRight) position + 1 else position - 1
         return target < 0 || target >= itemCount
+    }
+
+    /**
+     * Where a one-item D-pad step from [position] lands, or null when there is nowhere
+     * to go: either end of the list, an empty list, or a position we cannot trust.
+     *
+     * Null always means "stay exactly where you are". Unlike [shouldPinFocus], a stale
+     * position is NOT handed back to the framework here — in the poster rows the
+     * framework's answer to "I don't know" is to pick the nearest focusable anywhere in
+     * the window, which is the bug this exists to prevent.
+     */
+    fun stepTarget(position: Int, forward: Boolean, itemCount: Int): Int? {
+        if (itemCount <= 0 || position < 0 || position >= itemCount) return null
+        val target = if (forward) position + 1 else position - 1
+        return target.takeIf { it in 0 until itemCount }
+    }
+}
+
+/**
+ * Move D-pad focus one item along this list, from [from], without ever animating toward
+ * a position. Always handles the press itself; the caller should consume the key.
+ *
+ * This replaces `smoothScrollToPosition(target)` + a posted `requestFocus`, which is how
+ * the highlight used to drop out of a poster row while RIGHT was held (reproduced with
+ * VodBrowserHoldKeyTest against release 1.9.1):
+ *
+ * While `smoothScrollToPosition` is running, the layout manager keeps an extra screenful
+ * of items attached ahead of the scroll. The old code found the next poster among those
+ * and focused it while it was still beyond the edge of the screen. Focusing a poster
+ * shows its highlight border, which requests a layout — and by then the look-ahead was
+ * over, so that layout discarded everything off-screen, the focused poster included.
+ * Focus was cleared mid-layout and came to rest on the list itself with nothing lit; the
+ * next press, finding no poster focused, fell through to the default focus search and
+ * resumed from the first visible poster. Seventy repeats of RIGHT travelled about ten
+ * posters.
+ *
+ * Here there is no scroll animation toward a position, so nothing is attached that is
+ * not at least partly on screen:
+ *  - target already laid out → `requestFocus`. RecyclerView then scrolls by exactly the
+ *    distance needed to reveal it.
+ *  - target not laid out → `scrollToPosition`, which is a layout pass, not an animation.
+ *    It places the target at the edge it entered from with [from] right beside it, and
+ *    focus moves across once that layout has run.
+ *
+ * A pending target is remembered in a view tag so that a request overtaken by a later
+ * key press is dropped instead of yanking the highlight backwards when it finally runs.
+ */
+fun RecyclerView.stepFocus(from: Int, forward: Boolean) {
+    val target = FocusPreserve.stepTarget(from, forward, adapter?.itemCount ?: 0) ?: return
+
+    val holder = findViewHolderForAdapterPosition(target)
+    if (holder != null) {
+        setTag(R.id.pending_focus_position_tag, null)
+        holder.itemView.requestFocus()
+        return
+    }
+
+    setTag(R.id.pending_focus_position_tag, target)
+    scrollToPosition(target)
+    focusPendingPosition(target, attempt = 0)
+}
+
+private fun RecyclerView.focusPendingPosition(target: Int, attempt: Int) {
+    post {
+        // A newer press replaced or satisfied this request — it is stale, drop it.
+        if (getTag(R.id.pending_focus_position_tag) != target) return@post
+
+        val holder = findViewHolderForAdapterPosition(target)
+        when {
+            holder != null -> {
+                setTag(R.id.pending_focus_position_tag, null)
+                holder.itemView.requestFocus()
+            }
+            attempt < FocusPreserve.MAX_RESTORE_ATTEMPTS -> focusPendingPosition(target, attempt + 1)
+            else -> setTag(R.id.pending_focus_position_tag, null)
+        }
+    }
+}
+
+/**
+ * Focus something inside the row at [rowPosition] of this (vertical) list of rows, once
+ * that row is laid out.
+ *
+ * [tryFocus] does the actual work and returns true when focus has landed. [stillWanted]
+ * lets the caller cancel a request that a later key press has superseded.
+ *
+ * Built the same way as [stepFocus], for the same reason: nothing is focused while it is
+ * attached only as look-ahead for a scroll animation. Adjacent rows are usually already
+ * laid out, in which case this focuses immediately and RecyclerView's own bounded scroll
+ * reveals the row. Otherwise it jumps with `scrollToPosition` (a layout pass) and focuses
+ * once the row exists.
+ *
+ * If the row never produces a focusable target, focus is put on the row itself rather
+ * than left wherever it was — a highlight in roughly the right place beats none.
+ */
+fun RecyclerView.focusRowWhenLaidOut(
+    rowPosition: Int,
+    stillWanted: () -> Boolean,
+    tryFocus: () -> Boolean,
+    attempt: Int = 0,
+) {
+    post {
+        if (!stillWanted()) return@post
+        if (tryFocus()) return@post
+
+        if (attempt == 0) scrollToPosition(rowPosition)
+        if (attempt < FocusPreserve.MAX_RESTORE_ATTEMPTS) {
+            focusRowWhenLaidOut(rowPosition, stillWanted, tryFocus, attempt + 1)
+        } else {
+            findViewHolderForAdapterPosition(rowPosition)?.itemView?.requestFocus()
+        }
     }
 }
 

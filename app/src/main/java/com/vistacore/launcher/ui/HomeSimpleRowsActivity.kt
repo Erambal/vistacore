@@ -292,7 +292,20 @@ class HomeSimpleRowsActivity : BaseActivity() {
             Section.MOVIES -> RowRebuild(moviesRow, movieTiles(data), moviesHeader, R.string.home_lane_movies)
             Section.SHOWS -> RowRebuild(showsRow, showTiles(data), showsHeader, R.string.home_lane_shows)
         }
-        row.adapter = HomeTileAdapter(tiles) { updatePreview(it) }
+        // Swapping the adapter removes every tile, including the one holding focus (the
+        // Categories tile the user just pressed). Left alone, Android hands focus to the
+        // first focusable view in the window — the Search chip in the top bar — until
+        // the new tiles exist, so the highlight flashed up there and back on every
+        // category change. Hold focus on the row itself across the swap instead.
+        if (row.hasFocus()) {
+            val before = row.descendantFocusability
+            row.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            row.requestFocus()
+            row.adapter = HomeTileAdapter(tiles) { updatePreview(it) }
+            row.descendantFocusability = before
+        } else {
+            row.adapter = HomeTileAdapter(tiles) { updatePreview(it) }
+        }
         val cat = selectedCategory(section)
         header.text = if (cat == null) getString(baseRes)
                       else "${getString(baseRes)} · ${categoryLabel(cat)}"

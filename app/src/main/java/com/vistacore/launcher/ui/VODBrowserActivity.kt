@@ -101,13 +101,21 @@ class VODBrowserActivity : BaseActivity() {
     }
 
     /**
-     * D-pad LEFT/RIGHT inside a row. Default focus search loses the position
-     * when the next poster hasn't been laid out — holding RIGHT ends up
-     * wrapping focus back to the leftmost item. We pre-scroll, then request
-     * focus atomically so key-repeat works smoothly.
+     * D-pad LEFT/RIGHT inside a row.
+     *
+     * Once focus is on a poster this ALWAYS consumes the key. Every `return false` that
+     * used to live here handed the press to Android's default focus search, which on a
+     * momentary miss (a view mid-rebind, a position not yet known) picks the nearest
+     * focusable anywhere in the window — so the highlight left the row. An unanswerable
+     * press is now simply dropped; with a held key the next repeat is 50ms behind it.
+     *
+     * The move itself is [stepFocus] — see there for why this no longer smooth-scrolls.
      */
     private fun stepPoster(right: Boolean): Boolean {
-        val focused = currentFocus ?: return false
+        // Nothing focused at all: put the highlight back on a poster rather than let
+        // the framework choose a landing spot.
+        val focused = currentFocus ?: return focusFirstVisibleRow()
+
         // Find the inner row RecyclerView (skip the outer netflix_list)
         var parent: android.view.ViewParent? = focused.parent
         var innerRv: RecyclerView? = null
@@ -118,39 +126,37 @@ class VODBrowserActivity : BaseActivity() {
             }
             parent = parent.parent
         }
+        // Not on a poster (search box, banner Play button): default handling is right.
         val rv = innerRv ?: return false
-        val adapter = rv.adapter as? PosterAdapter ?: return false
-        val posterView = rv.findContainingItemView(focused) ?: return false
+
+        val posterView = rv.findContainingItemView(focused) ?: return true
         val pos = rv.getChildAdapterPosition(posterView)
-        if (pos == RecyclerView.NO_POSITION) return false
+        if (pos == RecyclerView.NO_POSITION) return true
 
-        val target = if (right) pos + 1 else pos - 1
-        if (target < 0) return true  // trap at left edge; don't escape to a sibling row
-        if (target >= adapter.itemCount) return true  // truly at the end
-
-        rv.smoothScrollToPosition(target)
-        fun tryFocus(): Boolean =
-            rv.findViewHolderForAdapterPosition(target)?.itemView?.requestFocus() == true
-        rv.post { if (!tryFocus()) rv.postDelayed({ tryFocus() }, 140) }
+        // Stays put at either end of the row instead of escaping to a sibling row.
+        rv.stepFocus(from = pos, forward = right)
         return true
     }
 
     private fun jumpRow(down: Boolean): Boolean {
-        val focused = currentFocus ?: return false
+        val focused = currentFocus ?: return focusFirstVisibleRow()
         val list = binding.netflixList
+        // Focus is outside the list (the search box): let it move normally.
         val rowView = list.findContainingItemView(focused) ?: return false
         val currentRow = list.getChildAdapterPosition(rowView)
-        if (currentRow == RecyclerView.NO_POSITION) return false
+        if (currentRow == RecyclerView.NO_POSITION) return true
 
         val adapter = list.adapter as? NetflixAdapter ?: return false
         val targetRow = if (down) currentRow + 1 else currentRow - 1
+        // UP from the top row is the one way to reach the search box — leave it be.
         if (targetRow < 0) return false
 
         // Ensure the target row is in the window of bound items
         while (down && targetRow >= adapter.itemCount && adapter.itemCount < adapter.totalRows()) {
             adapter.loadMore()
         }
-        if (targetRow >= adapter.itemCount) return false
+        // DOWN on the last row: there is nothing below, so stay.
+        if (targetRow >= adapter.itemCount) return true
 
         val horizPos = rowView.findViewById<RecyclerView>(R.id.row_recycler)?.let { innerRv ->
             innerRv.findContainingItemView(focused)
@@ -162,48 +168,49 @@ class VODBrowserActivity : BaseActivity() {
         return true
     }
 
+    /** Bumped on every row move so an overtaken request can tell it is stale. */
+    private var rowFocusRequest = 0
+
     private fun focusRow(rowPos: Int, horizPos: Int) {
         val list = binding.netflixList
+        val request = ++rowFocusRequest
 
-        fun tryFocus(): Boolean {
-            val vh = list.findViewHolderForAdapterPosition(rowPos) ?: return false
-            val play = vh.itemView.findViewById<View>(R.id.banner_play)
-            if (play != null) return play.requestFocus()
-            val innerRv = vh.itemView.findViewById<RecyclerView>(R.id.row_recycler) ?: return false
-            val innerCount = innerRv.adapter?.itemCount ?: 0
-            if (innerCount == 0) return false
-            val target = horizPos.coerceIn(0, innerCount - 1)
-            val itemView = innerRv.findViewHolderForAdapterPosition(target)?.itemView
-                ?: innerRv.findViewHolderForAdapterPosition(0)?.itemView
-            return itemView?.requestFocus() == true
-        }
-
-        list.post {
-            // Fast path: adjacent rows are usually already laid out.
-            if (tryFocus()) return@post
-
-            // The target row was recycled off-screen — e.g. paging back UP
-            // after scrolling far DOWN. A fixed delay was unreliable across
-            // long scroll distances (the row wasn't re-bound in time), which
-            // left focus stuck on the boundary row since the key event is
-            // already consumed. Instead, scroll it in and grab focus the
-            // moment its ViewHolder attaches.
-            list.smoothScrollToPosition(rowPos)
-            list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                    if (tryFocus()) rv.removeOnScrollListener(this)
-                }
-
-                override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
-                    if (newState == RecyclerView.SCROLL_STATE_IDLE) {
-                        // Final attempt once the scroll settles; the inner row
-                        // may still be binding, so retry shortly if needed.
-                        if (!tryFocus()) rv.postDelayed({ tryFocus() }, 100)
-                        rv.removeOnScrollListener(this)
+        list.focusRowWhenLaidOut(
+            rowPosition = rowPos,
+            stillWanted = { request == rowFocusRequest },
+            tryFocus = {
+                val vh = list.findViewHolderForAdapterPosition(rowPos)
+                val play = vh?.itemView?.findViewById<View>(R.id.banner_play)
+                val innerRv = vh?.itemView?.findViewById<RecyclerView>(R.id.row_recycler)
+                val innerCount = innerRv?.adapter?.itemCount ?: 0
+                when {
+                    vh == null -> false
+                    play != null -> play.requestFocus()
+                    innerRv == null || innerCount == 0 -> false
+                    else -> {
+                        val target = horizPos.coerceIn(0, innerCount - 1)
+                        val itemView = innerRv.findViewHolderForAdapterPosition(target)?.itemView
+                            ?: innerRv.findViewHolderForAdapterPosition(0)?.itemView
+                        itemView?.requestFocus() == true
                     }
                 }
-            })
-        }
+            }
+        )
+    }
+
+    /**
+     * Recover when a D-pad press arrives with nothing focused: land on the first
+     * visible row (the banner's Play button, or a row's first laid-out poster).
+     * Returns false only when there is no content to land on yet.
+     */
+    private fun focusFirstVisibleRow(): Boolean {
+        val list = binding.netflixList
+        if (list.visibility != View.VISIBLE) return false
+        val lm = list.layoutManager as? LinearLayoutManager ?: return false
+        val first = lm.findFirstVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION) return false
+        focusRow(first, 0)
+        return true
     }
 
     private fun setupSearch() {
@@ -1012,6 +1019,9 @@ class NetflixAdapter(
             val posterAdapter = PosterAdapter(row.items, activity, row.origin, row.hero)
             recycler.adapter = posterAdapter
             recycler.clearOnScrollListeners()
+            // This RecyclerView is reused for a different row now; a focus request
+            // still waiting on the previous row's contents must not fire into this one.
+            recycler.setTag(R.id.pending_focus_position_tag, null)
         }
     }
 }

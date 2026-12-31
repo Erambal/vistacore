@@ -206,10 +206,15 @@
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
 
         <!-- VOD Browser (Movies & TV Shows — Netflix style) -->
+        <!-- stateAlwaysHidden: both browsers have a search EditText, and when the rows
+             load from disk a beat after the window opens it is the only focusable view,
+             so it takes initial focus. Without this a TV can raise the on-screen keyboard
+             over the posters on entry. Same guard the Live TV screens already carry. -->
         <activity
             android:name=".ui.VODBrowserActivity"
             android:exported="false"
-            android:screenOrientation="sensorLandscape" />
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustPan" />
 
         <!-- Show Detail (seasons & episodes) -->
         <activity
@@ -227,7 +232,8 @@
         <activity
             android:name=".ui.KidsBrowserActivity"
             android:exported="false"
-            android:screenOrientation="sensorLandscape" />
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustPan" />
 
         <!-- EPG TV Guide -->
         <activity
